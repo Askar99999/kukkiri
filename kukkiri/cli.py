@@ -9,7 +9,7 @@ import tempfile
 import traceback
 from pathlib import Path
 
-from kukkiri.device import Device, env_problem, half_broken, pick, rocm
+from kukkiri.device import Device, env_problem, half_broken, pick, rocm, use_discrete_amd_gpu
 from kukkiri.errors import Explained, FFmpegError, NotEnoughDisk
 from kukkiri.tools import tool
 from kukkiri.weights import MODELS
@@ -296,7 +296,7 @@ def _restore(args) -> int:
                   f"restore VR with {MODELS[0]} instead", file=sys.stderr)
             return 1
     if args.full_frame and (not is_ltx(version) or getattr(args, "vr", None)):
-        print("error: --full-frame needs --model kiyo-ltx-v1, and does not work with --vr", file=sys.stderr)
+        print("error: --full-frame needs a kiyo-ltx model, and does not work with --vr", file=sys.stderr)
         return 1
     if getattr(args, "low_ram", False):
         os.environ["KUKKIRI_LOW_RAM"] = "1"
@@ -329,7 +329,9 @@ def _restore(args) -> int:
     if strength not in (None, 1.0) and not is_ltx(version):
         print(f"note: --ltx-strength applies to kiyo-ltx only; ignored with {args.model}", file=sys.stderr)
         args.ltx_strength = strength = 1.0
-    if strength is not None and strength != 1.0 and is_ltx(version):
+    from kukkiri.weights import has_adapter
+
+    if strength is not None and strength != 1.0 and is_ltx(version) and not has_adapter(version):
         from kukkiri.weights import LORAS, fetch_lora
 
         if version not in LORAS:
@@ -405,6 +407,22 @@ def _restore(args) -> int:
     return 1 if counts["failed"] else 0
 
 
+def _subtitle_source(src: Path, dst: Path, section: bool = False) -> Path | None:
+    from kukkiri.video_io import subtitle_codecs, subtitle_options
+
+    codecs = subtitle_codecs(src)
+    if not codecs:
+        return None
+    if section:
+        print("subtitles are not kept when only a section is restored", file=sys.stderr)
+        return None
+    left = subtitle_options(codecs, dst, 1)[1]
+    if left:
+        print(f"{left} of {len(codecs)} subtitle tracks not kept (image subtitles and other formats mp4 cannot hold): "
+              "name the output .mkv (-o) to keep them", file=sys.stderr)
+    return src if left < len(codecs) else None
+
+
 def _tag(args) -> str:
     if args.cmd == "add-mosaic":
         return f"{OUTPUT_TAG}-mosaic"
@@ -426,6 +444,7 @@ def _add_mosaic_one(src: Path, dst: Path, args) -> int:
         threshold = args.threshold if args.threshold is not None else ADD_MOSAIC_THRESHOLD * SENSITIVITY[args.sensitivity]
         args._detector = CensorDetector(detector_checkpoint(Path(args.weights)), threshold=threshold, device=pick().value,
                                         size=RFDETRSize(detector_size(version_of(args.model))))
+    _subtitle_source(src, dst)
     t0 = time.time()
     done, n = add_mosaic(src, dst, args._detector, block=args.block, ffmpeg=args.ffmpeg,
                      progress=lambda pct: print(f"\rmosaic: {pct:5.1f}%   ", end="", file=sys.stderr, flush=True))
@@ -493,7 +512,7 @@ def _run_remaster(remaster, src: Path, dst: Path, weights: Path, args, original:
         from kukkiri.split import ETA_WINDOW_S
 
         this_pass = " in this pass" if ev.stage in ("detect", "ltx") else ""
-        eta = f", {ev.eta_s / 60:.1f} min left{this_pass}" if ev.eta_s else ""
+        eta = f", {ev.eta_s / 60:.1f} min left{this_pass}" if (ev.eta_s or 0) > 0 else ""
         now, seen = time.monotonic(), recent.setdefault(ev.stage, [])
         if seen and ev.frames_done < seen[-1][1]:
             seen.clear()
@@ -515,7 +534,7 @@ def _run_remaster(remaster, src: Path, dst: Path, weights: Path, args, original:
     cfg = RemasterConfig(detector_size=detector_size(version),
                          max_pixels=1920 * 1088 if args.max_1080p or small else None,
                          threshold_scale=(SENSITIVITY if getattr(args, "vr", None) else RESTORE_SENSITIVITY)[args.sensitivity],
-                         ltx=is_ltx(version), max_fps=0.0 if args.keep_fps else None, vr=getattr(args, "vr", None),
+                         ltx=is_ltx(version), version=version, max_fps=0.0 if args.keep_fps else None, vr=getattr(args, "vr", None),
                          vr_lens=getattr(args, "vr_lens", "equirect"), full_frame=args.full_frame, codec=args.codec,
                          bitrate_factor=QUALITY[getattr(args, "quality", "same")], bitrate=getattr(args, "bitrate", None),
                          ltx_strength=1.0 if getattr(args, "ltx_strength", None) is None else args.ltx_strength,
@@ -528,17 +547,21 @@ def _run_remaster(remaster, src: Path, dst: Path, weights: Path, args, original:
     if gpus:
         from functools import partial
 
+        from kukkiri.remaster import _free_previous_models
         from kukkiri.split import remaster_split
 
+        _free_previous_models()
         minutes = float(os.environ.get("KUKKIRI_SPLIT_MINUTES", SPLIT_PART_MIN))
         remaster = partial(remaster_split, gpus=gpus, part_minutes=minutes, original=original, section=section,
                            restart=getattr(args, "restart", False))
     from kukkiri.mux import partial_path
 
+    subtitles = _subtitle_source(Path(original or src), Path(dst), section=bool(section))
     print(f"watch it while it restores: open {partial_path(dst)} in VLC once it appears", file=sys.stderr)
     _RAN[0] = True
     try:
-        r = remaster(src, dst, weights, config=cfg, threshold=args.threshold, ffmpeg=args.ffmpeg, progress=progress)
+        r = remaster(src, dst, weights, config=cfg, threshold=args.threshold, ffmpeg=args.ffmpeg, progress=progress,
+                     subtitles=subtitles)
     except BaseException as e:
         from kukkiri.split import JobBusy
 
@@ -675,7 +698,7 @@ def _check(args) -> int:
     import shutil
     import subprocess
 
-    from kukkiri.weights import RELEASES, default_dir, download_size, is_ltx, missing, pending_bytes, verify, version_of
+    from kukkiri.weights import RELEASES, SHARED, copied_bytes, default_dir, download_size, files, is_ltx, missing, pending_bytes, place, verify, version_of
 
     def emit(item, status, detail, item_args=None, **kw):
         print(json.dumps({"item": item, "item_args": item_args or {}, "status": status, "detail": detail, "args": kw},
@@ -737,10 +760,11 @@ def _check(args) -> int:
     while not where.exists() and where != where.parent:
         where = where.parent
     free = shutil.disk_usage(where).free / 1e9
-    need = pending_bytes(version, weights) / 1e9 if missing(weights, version) else 0.0
+    need = (pending_bytes(version, weights) + copied_bytes(version, weights)) / 1e9 if missing(weights, version) else 0.0
     if need and free < need + 5:
-        emit("Free disk space", "warn", "{free} GB free on {path}: the {model} download needs about {size}",
-             free=f"{free:.0f}", path=str(where), model="kiyo-ltx" if is_ltx(version) else model, size=download_size(version, weights))
+        emit("Free disk space", "warn", "{free} GB free on {path}: {model} needs about {size} of disk space",
+             free=f"{free:.0f}", path=str(where), model="kiyo-ltx" if is_ltx(version) else model,
+             size=f"{need:.0f} GB" if need >= 1 else f"{need * 1e3:.0f} MB")
     else:
         emit("Free disk space", "warn" if free < 5 else "ok",
              "{free} GB free on {path}: free some space before restoring" if free < 5 else "{free} GB free on {path}",
@@ -751,9 +775,10 @@ def _check(args) -> int:
              {"model": shown}, size=download_size(version, weights))
     elif missing(weights, version):
         emit("Model files ({model})", "info", "found (downloaded by hand): checked and set up when you start restoring", {"model": shown})
-    elif verify(weights, version):
+    elif bad := verify(weights, version):
+        local = files(version)[bad[0]][0]
         emit("Model files ({model})", "fail", "damaged: delete {path} and restore again to download them anew",
-             {"model": shown}, path=str(weights))
+             {"model": shown}, path=str(place(weights, version, local).parent if local.startswith(f"{SHARED}/") else weights))
     else:
         emit("Model files ({model})", "ok", "downloaded and verified", {"model": shown})
     ff = shutil.which(args.ffmpeg)
@@ -810,7 +835,7 @@ def main(argv: list[str] | None = None) -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("restore", help="restore videos")
     r.add_argument("input", nargs="+", help="video files and/or folders (searched recursively)")
-    r.add_argument("-o", "--output", help="output mp4 for one input file, else an output folder "
+    r.add_argument("-o", "--output", help="output video for one input file (.mp4, or .mkv), else an output folder "
                    "(default: <name>.kukkiri-<model>.mp4 next to each input)")
     r.add_argument("--model", help=f"model to restore with: {', '.join(MODELS)} (default: the latest, {MODELS[0]}); "
                    "restored files are named after it")
@@ -866,7 +891,7 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("-v", "--verbose", action="store_true")
     m = sub.add_parser("add-mosaic", help="add mosaics: a block mosaic over the areas that are normally censored")
     m.add_argument("input", nargs="+", help="video files and/or folders (searched recursively)")
-    m.add_argument("-o", "--output", help="output mp4 for one input file, else an output folder "
+    m.add_argument("-o", "--output", help="output video for one input file (.mp4, or .mkv), else an output folder "
                    "(default: <name>.kukkiri-mosaic.mp4 next to each input)")
     m.add_argument("--block", type=int, default=None, help="mosaic block size in pixels (default: frame height / 36)")
     m.add_argument("--sensitivity", choices=list(SENSITIVITY), default="normal",
@@ -909,6 +934,7 @@ def main(argv: list[str] | None = None) -> None:
     if problem:
         print(f"error: {problem}", file=sys.stderr)
         sys.exit(1)
+    amd_gpu = use_discrete_amd_gpu() if args.cmd in ("restore", "add-mosaic", "check") else None
     if args.cmd == "check":
         sys.exit(_check(args))
     import faulthandler
@@ -917,6 +943,8 @@ def main(argv: list[str] | None = None) -> None:
         from kukkiri import health
 
         health.start_log_file(" ".join(sys.argv[1:])[:300])
+        if amd_gpu:
+            print(amd_gpu, file=sys.stderr, flush=True)
     try:
         faulthandler.enable()
     except (AttributeError, ValueError, OSError):
