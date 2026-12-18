@@ -103,10 +103,10 @@ Subtitles are kept. Image subtitles (e.g. Blu-ray) need an `.mkv` output: `-o re
 
 The output can be played while it is written (`<name>.part`, renamed when done; in the app, **Watch** opens it in VLC,
 except with kiyo-ltx on smaller GPUs, where it restores in passes and writes the video only in the last one; see [kiyo-ltx](docs/kiyo-ltx.md)). On an NVIDIA GPU, a video of 15
-minutes or more (45 with kiyo-ltx in passes) is restored in parts, kept in a `<output>.kukkiri-job` folder until it is done: if the restore is
+minutes or more is restored in parts, kept in a `<output>.kukkiri-job` folder until it is done: if the restore is
 interrupted, run the same command again and it carries on from the last finished part. The folder needs up to about
-twice the output's size on the output's disk. On those smaller GPUs kiyo-ltx also needs temporary files: about 11 GB for most videos (a part ends at a
-scene change, so a video with long stretches without one can need more; up to about 22 GB per hour of video).
+twice the output's size on the output's disk. On those smaller GPUs kiyo-ltx needs temporary files: about 22 GB per hour of
+video (`KUKKIRI_SPLIT=1`: about half, in parts, slower).
 
 | Option | |
 |---|---|
