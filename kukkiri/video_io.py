@@ -49,8 +49,12 @@ def frame_rate_mode(ffmpeg: str, mode: str) -> list[str]:
 
 ACCURATE = "flags=bicubic+accurate_rnd+full_chroma_int+full_chroma_inp"
 TO_BGR = f"scale=in_color_matrix=bt601:out_range=pc:{ACCURATE},format=bgr24"
-FROM_BGR = (f"scale=out_color_matrix=bt601:out_range=tv:{ACCURATE},format=yuv420p,"
+def from_bgr(matrix: str = "bt601") -> str:
+    return (f"scale=out_color_matrix={matrix}:out_range=tv:{ACCURATE},format=yuv420p,"
             "setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown")
+
+
+FROM_BGR = from_bgr()
 
 EVEN = "pad=ceil(iw/2)*2:ceil(ih/2)*2,"
 MP4_AUDIO = {"aac", "mp3", "ac3", "eac3"}

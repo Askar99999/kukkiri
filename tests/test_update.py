@@ -453,3 +453,21 @@ def test_the_amd_build_is_known_by_its_marker(tmp_path, monkeypatch):
 
 def test_an_old_parser_ignores_the_amd_runtime_file():
     assert update._RUNTIME_ASSET.match("runtime-amd-0.16.0-" + "cd" * 8 + ".txt") is None
+
+
+def _rel(v, body, **more):
+    return {"tag_name": f"v{v}", "body": body + "\n\n## Install\n\nWindows: download", **more}
+
+
+def test_notes_since_lists_every_missed_release_newest_first():
+    rels = [_rel("0.19.6", "### Fixes\n\n- six"), _rel("0.19.5", "### New\n\n- five"), _rel("0.19.4", "### Fixes\n\n- four"),
+            _rel("0.19.7", "- not out for this user", prerelease=True), {"tag_name": "nightly", "body": "x"}]
+    text = update.notes_since(rels, "0.19.4", "0.19.6")
+    assert text == "## 0.19.6\n\n### Fixes\n\n- six\n\n## 0.19.5\n\n### New\n\n- five"
+
+
+def test_notes_since_is_none_for_one_release_or_a_bad_list():
+    rels = [_rel("0.19.6", "- six"), _rel("0.19.5", "- five")]
+    assert update.notes_since(rels, "0.19.5", "0.19.6") is None
+    assert update.notes_since({"message": "rate limited"}, "0.19.4", "0.19.6") is None
+    assert update.notes_since(rels, "0.0.0.dev0", "0.19.6") is None

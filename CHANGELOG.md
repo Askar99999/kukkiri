@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.19.6
+
+Also new if you are updating from 0.19.4 or older ([0.19.5](https://github.com/treehog2/kukkiri/releases/tag/v0.19.5)): custom models, kukkiri-apply for patch files, kiyo-ltx on 6 GB cards, a faster kiyo-ltx start, and temporary files on another drive.
+
+### Improvements
+
+- The update offer shows what is new in every version since yours, not only the latest
+
+### Fixes
+
+- Patch files made on NVIDIA GPUs now match the restored video's colours exactly in the restored areas (they were about 1% off)
+
 ## 0.19.5
 
 ### New

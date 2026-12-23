@@ -1143,6 +1143,24 @@ class MainWindow(QMainWindow):
         notes.setOpenExternalLinks(True)
         notes.setMarkdown(update.changes(rel.notes))
         lay.addWidget(notes)
+        if (url := update.releases_url()) is not None:
+            from PySide6.QtNetwork import QNetworkReply, QNetworkRequest
+
+            req = QNetworkRequest(QUrl(url))
+            req.setRawHeader(b"Accept", b"application/vnd.github+json")
+            req.setTransferTimeout(5000)
+            more = self._net.get(req)
+
+            def all_notes():
+                more.deleteLater()
+                try:
+                    if more.error() == QNetworkReply.NetworkError.NoError and (
+                            text := update.notes_since(json.loads(bytes(more.readAll()).decode()), self._installed, rel.version)):
+                        notes.setMarkdown(text)
+                except (ValueError, RuntimeError):
+                    pass
+
+            more.finished.connect(all_notes)
         if how == "manual":
             lay.addWidget(QLabel(tr("To update: {command}", command="pip install -U kukkiri  /  docker pull "
                                                                    "ghcr.io/treehog2/kukkiri:latest")))

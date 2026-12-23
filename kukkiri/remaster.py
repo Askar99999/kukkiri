@@ -1095,11 +1095,13 @@ def _restore_once(
                                    ffmpeg=ffmpeg, codec=cfg.codec)
     patcher = None
     if patch:
-        from kukkiri.patch import FFMPEG_READER, GPU_READER, PatchWriter, identity, pack_repeats
+        from kukkiri.patch import FFMPEG_READER, GPU_READER, PatchWriter, identity, nvdec_matrix, pack_repeats
 
+        gpu = not isinstance(frames, FfmpegFrameStore)
+        matrix = nvdec_matrix(src) if gpu else "bt601"
         patcher = PatchWriter(Path(patch), frames.hw[1], frames.hw[0], fps, {
             **made_with(cfg, weights_dir), "source": identity(src), "fps": fps, "stride": stride, "repeats": pack_repeats(repeats),
-            "reader": FFMPEG_READER if isinstance(frames, FfmpegFrameStore) else GPU_READER}, ffmpeg=ffmpeg)
+            "reader": GPU_READER if gpu else FFMPEG_READER, "matrix": matrix}, ffmpeg=ffmpeg, matrix=matrix)
     done = 0
     span = [0.0, 100.0]
     last = [0.0]
