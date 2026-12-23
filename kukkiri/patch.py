@@ -21,6 +21,7 @@ HASH_BYTES = 8 << 20
 HASH_SAMPLES, HASH_SAMPLE_BYTES = 16, 1 << 20
 ALPHA_MIN = 1 / 255
 GPU_READER, FFMPEG_READER = "gpu", "ffmpeg"
+TAG_MAX, FRAMES_MAX = 1 << 25, 10**8
 
 
 class PatchMismatch(Explained):
@@ -29,6 +30,10 @@ class PatchMismatch(Explained):
 
 def patch_path(dst: Path) -> Path:
     return Path(dst).with_name(Path(dst).stem + SUFFIX)
+
+
+def applied_path(patch: Path) -> Path:
+    return Path(patch).with_name(Path(patch).name.removesuffix(SUFFIX) + ".mp4")
 
 
 def identity(video: Path) -> dict:
@@ -185,12 +190,20 @@ def read_patch(patch: Path) -> tuple[dict, int]:
     try:
         j = json.loads(proc.stdout)
         tags = {k.upper(): v for k, v in j["format"].get("tags", {}).items()}
+        if len(tags[PATCH_TAG]) > TAG_MAX:
+            raise ValueError(TAG_MAX)
         meta = json.loads(tags[PATCH_TAG])
         if meta["format"] != FORMAT:
             raise KeyError(FORMAT)
         n = int(j["streams"][0]["nb_read_packets"])
         version = int(meta["version"])
         float(meta["fps"]), int(meta["frames"]), int(meta["source"]["size"]), str(meta["source"]["sha256"])
+        if version <= VERSION:
+            runs = [(int(k), int(r)) for k, r in meta.get("repeats") or []]
+            if min((min(run) for run in runs), default=0) < 0 or sum(k for k, _ in runs) > FRAMES_MAX:
+                raise ValueError(FRAMES_MAX)
+            if not 0 < int(meta.get("stride", 1)) <= FRAMES_MAX:
+                raise ValueError(FRAMES_MAX)
     except (ValueError, LookupError, TypeError):
         raise PatchMismatch(f"{Path(patch).name} is not a kukkiri patch file") from None
     if version > VERSION:
@@ -216,8 +229,7 @@ APPLY_QP = 16
 def apply(original: Path, patch: Path, dst: Path, ffmpeg: str = "ffmpeg", subtitles: Path | None = None,
           progress=None) -> int:
     from kukkiri.mux import LiveMuxer, output_comment
-    from kukkiri.video_io import frame_rate_mode, probe
-    from kukkiri.video_io_sw import encoder_args
+    from kukkiri.video_io import encoder_args, frame_rate_mode, probe
 
     original, patch, dst = Path(original), Path(patch), Path(dst)
     meta, n_out = read_patch(patch)

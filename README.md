@@ -76,7 +76,7 @@ nodes (they run an installed kukkiri), plus a core-nodes workflow for the kiyo-l
 | | kiyo-v4 (default) | kiyo-ltx-v1.2 |
 |---|---|---|
 | Best for | speed | the clearest detail on larger mosaics |
-| GPU memory | 6 GB or more (videos above 1080p are restored at 1080p below 8 GB) | 8 GB or more (slower below 32 GB) |
+| GPU memory | 6 GB or more (videos above 1080p are restored at 1080p below 8 GB) | 8 GB or more, 6 GB on RTX 30 and newer (slower below 32 GB) |
 | First-use download | about 450 MB | about 17 GB |
 | Speed on a high-end GPU | a 2-minute 720p film in about 20 seconds | a 10-second 1080p clip in about 45 seconds, including loading the model |
 
@@ -106,18 +106,18 @@ except with kiyo-ltx on smaller GPUs, where it restores in passes and writes the
 minutes or more is restored in parts, kept in a `<output>.kukkiri-job` folder until it is done: if the restore is
 interrupted, run the same command again and it carries on from the last finished part. The folder needs up to about
 twice the output's size on the output's disk. On those smaller GPUs kiyo-ltx needs temporary files: about 22 GB per hour of
-video (`KUKKIRI_SPLIT=1`: about half, in parts, slower).
+video (`KUKKIRI_SPLIT=1`: about half, in parts, slower). Temporary files go to the system's temporary folder, usually on C: on Windows; set the environment variable `KUKKIRI_TEMP` to a folder on another drive to put them there.
 
 | Option | |
 |---|---|
-| `--model` | `kiyo-v4` (default), `kiyo-ltx-v1.2`, `kiyo-ltx-v1.1`, `kiyo-ltx-v1` or `kiyo-v3` |
+| `--model` | `kiyo-v4` (default), `kiyo-ltx-v1.2`, `kiyo-ltx-v1.1`, `kiyo-ltx-v1` or `kiyo-v3`; or the folder of a [custom model](docs/weights.md#custom-models): a detector and / or a kiyo-ltx LoRA of your own (**+ Custom…** in the app's model list) |
 | `--sensitivity high` / `low` | `high` also finds faint or small mosaics (and may touch things that are not mosaics), `low` makes fewer false finds |
 | `--max-1080p` | restore sources above 1080p (4K) at 1080p: faster, smaller files |
 | `--ltx-strength 0.7` | kiyo-ltx: how strongly its restoration training applies (default 1.0; 0.7 to 1.2 recommended). Lower invents less detail but restores less firmly |
 | `--keep-fps` | kiyo-ltx: keep sources above 30 fps at their full rate (about twice as slow; by default 59.94 becomes 29.97) |
 | `--full-frame` | kiyo-ltx: redraw the whole picture, for mosaics that are not found otherwise (see Limitations) |
 | `--vr sbs` | side-by-side 180° VR video ([details](docs/vr.md)) |
-| `--patch` | also write a small patch file; `kukkiri apply` rebuilds the restored video from it and the original, no GPU needed (alpha, [details](docs/patches.md)) |
+| `--patch` | also write a small patch file; `kukkiri apply`, or the small kukkiri-apply program on Windows, rebuilds the restored video from it and the original, no GPU needed ([details](docs/patches.md)) |
 | `--codec hevc` | HEVC output: about a third smaller at the same quality (`h264`, the default, plays everywhere) |
 | `--quality smaller` / `higher` | Output size and quality: `same` (the default) is about the source's bitrate, `smaller` about 0.7x (a little softer), `higher` about 1.5x |
 | `--gpu 1` | restore on another NVIDIA GPU (numbered as `nvidia-smi` lists them) |
@@ -143,9 +143,9 @@ the detector misses for longer than a few frames stays uncensored, so check the 
 - Pixelated faces are recognised and left as they are; kukkiri never restores them.
 - Content another tool has already "decensored" into smooth shapes cannot be recovered; the input check declines it.
 - The restored detail is generated, not recovered.
-- `--full-frame` is slow and needs a high-VRAM GPU, so leave it off for ordinary censored video. It also redraws faces
-  and areas without a mosaic: do not use it to try to identify real people. A 5-second clip takes about 40 seconds on
-  a high-end GPU.
+- `--full-frame` is slow and needs a 16 GB GPU for 1080p, so leave it off for ordinary censored video. It also redraws
+  faces and areas without a mosaic: do not use it to try to identify real people. A 5-second clip takes about 40
+  seconds on a high-end GPU.
 
 How kukkiri works: [docs/how-it-works.md](docs/how-it-works.md).
 
